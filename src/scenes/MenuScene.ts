@@ -187,7 +187,13 @@ export class MenuScene extends Phaser.Scene {
   private get viewZoom(): number {
     const vw = this.scale.width;
     const vh = this.scale.height;
-    return vw > 1440 ? Math.max(1, Math.min(vw / 1400, vh / 780)) : 1;
+    if (vw > 1440) {
+      return Math.max(1, Math.min(vw / 1400, vh / 780));
+    }
+    if (vh < 580) {
+      return Phaser.Math.Clamp(vh / 600, 0.58, 1);
+    }
+    return 1;
   }
 
   public create(): void {
@@ -1213,7 +1219,7 @@ export class MenuScene extends Phaser.Scene {
     // Vertical budget between drag hint and Mode Switcher
     const contentTop = hintY + (h < 660 ? 16 : 20);
     const contentBottom = modeY - modeH * 0.5 - (h < 660 ? 16 : 20);
-    const availH = Math.max(170, contentBottom - contentTop);
+    const availH = Math.max(120, contentBottom - contentTop);
 
     const stacked = w < 680;
     let demoW: number;
