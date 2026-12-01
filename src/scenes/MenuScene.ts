@@ -245,6 +245,13 @@ export class MenuScene extends Phaser.Scene {
       }
     });
 
+    const onSdkReady = (): void => {
+      if (!this.scene.isActive()) return;
+      this.bestText.setText(`BEST  ${PortalSDK.getHighScore().toLocaleString()}`);
+      this.refreshThemeVisuals();
+    };
+    window.addEventListener('portal_sdk_ready', onSdkReady);
+
     const onResize = (): void => {
       this.layoutScene();
       if (!this.menuDragActive && this.menuIdleReturnTimer <= 0) {
@@ -255,8 +262,10 @@ export class MenuScene extends Phaser.Scene {
     this.scale.on('resize', onResize);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off('resize', onResize);
+      window.removeEventListener('portal_sdk_ready', onSdkReady);
       this.input.setDefaultCursor('default');
     });
+    document.getElementById('boot-loader')?.remove();
   }
 
   private createHeader(): void {

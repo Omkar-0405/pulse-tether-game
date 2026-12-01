@@ -6,9 +6,9 @@ export class BootScene extends Phaser.Scene {
     super({ key: 'BootScene' });
   }
 
-  public async create(): Promise<void> {
+  public create(): void {
     this.generateProceduralTextures();
-    await PortalSDK.init();
+    void PortalSDK.init();
     this.scene.start('MenuScene');
   }
 

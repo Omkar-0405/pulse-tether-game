@@ -204,15 +204,50 @@ class PortalSDKController {
   private dataCache = new Map<string, string | null>();
   private selectedMode: GameMode = 'classic';
 
+  private async waitForAsyncSdkScript(scriptId: string, timeoutMs: number): Promise<void> {
+    if (window.CrazyGames?.SDK || window.PokiSDK || typeof document === 'undefined') return;
+    const tag = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!tag) return;
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        tag.removeEventListener('load', finish);
+        tag.removeEventListener('error', finish);
+        resolve();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      tag.addEventListener('load', finish, { once: true });
+      tag.addEventListener('error', finish, { once: true });
+    });
+  }
+
+  private async runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+    let timer = 0;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error('Portal SDK init timed out')), timeoutMs);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
   public init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
       try {
+        await this.waitForAsyncSdkScript('crazygames-sdk', 1500);
+
         if (window.CrazyGames?.SDK) {
           this.backend = 'crazygames';
           if (window.CrazyGames.SDK.init) {
-            await window.CrazyGames.SDK.init();
+            await this.runWithTimeout(window.CrazyGames.SDK.init(), 1500);
           }
           return;
         }
@@ -220,7 +255,7 @@ class PortalSDKController {
         if (window.PokiSDK) {
           this.backend = 'poki';
           if (window.PokiSDK.init) {
-            await window.PokiSDK.init();
+            await this.runWithTimeout(window.PokiSDK.init(), 1500);
           }
           return;
         }
@@ -229,6 +264,9 @@ class PortalSDKController {
       } finally {
         this.dataCache.clear();
         this.sdkReady = true;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('portal_sdk_ready'));
+        }
       }
     })();
 
