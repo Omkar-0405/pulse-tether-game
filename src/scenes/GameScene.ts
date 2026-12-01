@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { drawNeonHand } from '../systems/HandRenderer';
 import {
   createSeededRng,
   DailyChallengeConfig,
@@ -123,6 +124,7 @@ interface EnemyEntity {
   bouncesLeft?: number;
   hp?: number;
   jiggleTimer?: number;
+  isPractice?: boolean;
 }
 
 interface KoFaceEffect {
@@ -466,6 +468,20 @@ export class GameScene extends Phaser.Scene {
   private empBtnText!: Phaser.GameObjects.Text;
   private empSubText!: Phaser.GameObjects.Text;
   private empZone!: Phaser.GameObjects.Zone;
+  private tutorialCoachGraphics!: Phaser.GameObjects.Graphics;
+  private tutorialBannerText!: Phaser.GameObjects.Text;
+  private tutorialHandLabel!: Phaser.GameObjects.Text;
+  private tutorialSkipText!: Phaser.GameObjects.Text;
+  private tutorialSkipZone!: Phaser.GameObjects.Zone;
+  private tutorialPhase: 'move' | 'hold' | 'release' | 'complete' | 'off' = 'off';
+  private tutorialTimer = 0;
+  private tutorialAnimTime = 0;
+  private tutorialMoveDist = 0;
+  private tutorialLastPtrX = 0;
+  private tutorialLastPtrY = 0;
+  private practiceZoneX = 0;
+  private practiceZoneY = 0;
+  private pendingForceTutorial = false;
 
   private get viewZoom(): number {
     const vw = this.scale.width;
@@ -543,8 +559,9 @@ export class GameScene extends Phaser.Scene {
     super({ key: 'GameScene' });
   }
 
-  public init(data?: { mode?: GameMode }): void {
+  public init(data?: { mode?: GameMode; forceTutorial?: boolean }): void {
     this.pendingInitMode = data?.mode ?? PortalSDK.getSelectedMode();
+    this.pendingForceTutorial = Boolean(data?.forceTutorial);
   }
 
   public create(): void {
@@ -566,6 +583,9 @@ export class GameScene extends Phaser.Scene {
     };
     applyCamera();
     this.layoutHUD();
+    if (this.tutorialPhase === 'move') {
+      this.spawnPracticeCluster();
+    }
 
     const onResize = (): void => {
       applyCamera();
@@ -718,6 +738,24 @@ export class GameScene extends Phaser.Scene {
 
     this.empUsed = this.gameMode === 'zen';
     this.repairUsed = this.gameMode !== 'classic';
+
+    const shouldStartCoach = this.pendingForceTutorial || !PortalSDK.hasCompletedTutorial();
+    this.pendingForceTutorial = false;
+    this.tutorialPhase =
+      shouldStartCoach && (this.gameMode === 'classic' || this.gameMode === 'zen' || this.gameMode === 'daily')
+        ? 'move'
+        : 'off';
+    this.tutorialTimer = 0;
+    this.tutorialAnimTime = 0;
+    this.tutorialMoveDist = 0;
+    this.tutorialLastPtrX = this.arenaW * 0.5;
+    this.tutorialLastPtrY = this.arenaH * 0.5;
+    this.practiceZoneX = Math.min(this.arenaW - 95, this.arenaW * 0.5 + Math.min(185, this.arenaW * 0.22));
+    this.practiceZoneY = Phaser.Math.Clamp(
+      this.arenaH * 0.5,
+      this.comMinY + 78,
+      Math.max(this.comMinY + 84, this.arenaH - 108)
+    );
 
     this.enemies = [];
     this.wells = [];
@@ -932,6 +970,66 @@ export class GameScene extends Phaser.Scene {
       .setDepth(22)
       .setInteractive({ useHandCursor: true });
 
+    this.tutorialCoachGraphics = this.add.graphics().setDepth(19);
+    this.tutorialBannerText = this.add
+      .text(640, 88, '', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#f8fafc',
+        letterSpacing: 1.1
+      })
+      .setOrigin(0.5)
+      .setDepth(21)
+      .setVisible(false);
+
+    this.tutorialHandLabel = this.add
+      .text(640, 320, '', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '13px',
+        fontStyle: '900',
+        color: '#00f5d4',
+        letterSpacing: 1.2
+      })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#050711', 6, true, true)
+      .setDepth(20)
+      .setVisible(false);
+
+    this.tutorialSkipText = this.add
+      .text(640, 88, 'SKIP >>', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#94a3b8'
+      })
+      .setOrigin(0.5)
+      .setDepth(21)
+      .setVisible(false);
+
+    this.tutorialSkipZone = this.add
+      .zone(640, 88, 66, 26)
+      .setDepth(22);
+
+    if (this.tutorialPhase !== 'off') {
+      this.tutorialSkipZone.setInteractive({ useHandCursor: true });
+    }
+    this.tutorialSkipZone.on(
+      'pointerdown',
+      (
+        _pointer: Phaser.Input.Pointer,
+        _lx: number,
+        _ly: number,
+        event: Phaser.Types.Input.EventData
+      ) => {
+        event.stopPropagation();
+        if (this.tutorialPhase !== 'off' && this.tutorialPhase !== 'complete') {
+          SoundFX.playUI('click');
+          this.completePractice(true);
+        }
+      }
+    );
+
     this.empZone.on(
       'pointerdown',
       (
@@ -996,6 +1094,13 @@ export class GameScene extends Phaser.Scene {
     this.empBtnText.setPosition(empX + empOffset, empY - 7 * s).setScale(s);
     this.empSubText.setPosition(empX + empOffset, empY + 10 * s).setScale(s);
     this.empZone.setPosition(empX, empY).setSize(empW, empH);
+    this.tutorialBannerText.setPosition(w * 0.5, (stackedCenter ? 166 : 88) * s).setScale(s);
+    this.practiceZoneX = Phaser.Math.Clamp(this.practiceZoneX, this.comMinX + 40, Math.max(this.comMinX + 50, w - 95));
+    this.practiceZoneY = Phaser.Math.Clamp(
+      this.practiceZoneY,
+      this.comMinY + 78,
+      Math.max(this.comMinY + 84, h - 108)
+    );
   }
 
   private refreshMuteLabel(): void {
@@ -1007,8 +1112,15 @@ export class GameScene extends Phaser.Scene {
   private bindInputs(): void {
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
       if (this.phase !== 'playing') return;
-      this.targetX = Phaser.Math.Clamp(pointer.worldX, this.comMinX, this.comMaxX);
-      this.targetY = Phaser.Math.Clamp(pointer.worldY, this.comMinY, this.comMaxY);
+      const wx = Phaser.Math.Clamp(pointer.worldX, this.comMinX, this.comMaxX);
+      const wy = Phaser.Math.Clamp(pointer.worldY, this.comMinY, this.comMaxY);
+      if (this.tutorialPhase === 'move') {
+        this.tutorialMoveDist += Math.hypot(wx - this.tutorialLastPtrX, wy - this.tutorialLastPtrY);
+      }
+      this.tutorialLastPtrX = wx;
+      this.tutorialLastPtrY = wy;
+      this.targetX = wx;
+      this.targetY = wy;
     });
 
     this.input.on(
@@ -1045,6 +1157,7 @@ export class GameScene extends Phaser.Scene {
       event.preventDefault();
       if (event.repeat) return;
       if (this.phase === 'playing' && !PortalSDK.isAdInProgress()) {
+        if (this.tutorialPhase !== 'off' && this.tutorialPhase !== 'complete') return;
         this.triggerEMP();
       }
     });
@@ -1101,6 +1214,68 @@ export class GameScene extends Phaser.Scene {
 
     this.spawnShockwave(this.comX, this.comY, 40 + effectiveCharge * 110, this.getActiveTetherColor(), 3);
     SoundFX.playSnap(effectiveCharge);
+
+    if (this.tutorialPhase !== 'off' && this.tutorialPhase !== 'complete') {
+      this.completePractice(false);
+    }
+  }
+
+  private spawnPracticeCluster(): void {
+    const offsets = [
+      { dx: -28, dy: -22 },
+      { dx: 30, dy: 18 },
+      { dx: 22, dy: -26 }
+    ];
+    for (const off of offsets) {
+      const x = this.practiceZoneX + off.dx;
+      const y = this.practiceZoneY + off.dy;
+      const sprite = this.add.image(x, y, 'tex_drifter').setDepth(4);
+      this.enemies.push({
+        id: this.nextEnemyId++,
+        kind: 'drifter',
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        radius: 20,
+        sprite,
+        rotSpeed: 1.4,
+        splitGrace: 0,
+        weavePhase: 0,
+        isPractice: true
+      });
+    }
+  }
+
+  private clearPracticeTargets(withSparks: boolean): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (!e.isPractice) continue;
+      if (withSparks) {
+        this.spawnSpark(e.x, e.y, this.theme.primaryNum, 110);
+      }
+      e.sprite.destroy();
+      this.enemies.splice(i, 1);
+    }
+  }
+
+  private completePractice(skipped: boolean): void {
+    PortalSDK.markTutorialCompleted();
+    this.tutorialSkipZone.disableInteractive();
+    this.tutorialSkipText.setVisible(false);
+    this.tutorialHandLabel.setVisible(false);
+
+    if (skipped) {
+      this.tutorialPhase = 'off';
+      this.clearPracticeTargets(true);
+      this.spawnFloatingPopup(this.arenaW * 0.5, this.arenaH * 0.34, 'LET\'S PLAY!', '#00f5d4', 18);
+      return;
+    }
+
+    this.tutorialPhase = 'complete';
+    this.tutorialTimer = 0;
+    SoundFX.playUpgradePick();
+    this.spawnFloatingPopup(this.comX, Math.max(96, this.comY - 46), 'FOLLOWED LIKE A PRO!', '#38ef7d', 20);
   }
 
   public update(time: number, delta: number): void {
@@ -1141,13 +1316,45 @@ export class GameScene extends Phaser.Scene {
   }
 
   private stepSimulation(dt: number, nowMs: number): void {
-    this.elapsedRunSec += dt;
+    this.tutorialAnimTime += dt;
+    const inPractice = this.tutorialPhase !== 'off' && this.tutorialPhase !== 'complete';
+
+    if (this.tutorialPhase !== 'off') {
+      this.tutorialTimer += dt;
+      const distToZone = Math.hypot(this.comX - this.practiceZoneX, this.comY - this.practiceZoneY);
+      if (
+        this.tutorialPhase === 'move' &&
+        (distToZone <= 98 || (this.isHolding && distToZone <= 165) || (this.tutorialMoveDist >= 95 && distToZone <= 150))
+      ) {
+        this.tutorialPhase = 'hold';
+        this.tutorialTimer = 0;
+        SoundFX.playUI('tick');
+        this.spawnShockwave(this.practiceZoneX, this.practiceZoneY, 84, 0x38ef7d, 3);
+      } else if (this.tutorialPhase === 'hold' && this.isHolding && this.charge >= 0.24) {
+        this.tutorialPhase = 'release';
+        this.tutorialTimer = 0;
+        SoundFX.playUI('tick');
+      } else if (this.tutorialPhase === 'complete') {
+        if (this.tutorialTimer >= 0.45) {
+          this.clearPracticeTargets(true);
+        }
+        if (this.tutorialTimer >= 2.2) {
+          this.tutorialPhase = 'off';
+        }
+      }
+    }
+
+    if (inPractice) {
+      this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+    } else {
+      this.elapsedRunSec += dt;
+    }
 
     if (this.gameMode === 'zen') {
       SoundFX.setZenCombo(this.comboCount);
     }
 
-    if (this.gameMode === 'daily') {
+    if (this.gameMode === 'daily' && !inPractice) {
       this.dailyRemainingSec = Math.max(0, this.dailyRemainingSec - dt);
       if (this.dailyRemainingSec <= 0) {
         this.completeDailyChallenge();
@@ -1318,7 +1525,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Spawn & move enemies
-    this.updateSpawning(dt);
+    if (this.tutorialPhase === 'off' || this.tutorialPhase === 'complete') {
+      this.updateSpawning(dt);
+    }
     this.updateEnemies(dt, nowMs);
     this.updateBowlingHalves(nowMs);
 
@@ -1342,8 +1551,10 @@ export class GameScene extends Phaser.Scene {
       this.runHoldingAtMaxReported = false;
     }
 
-    this.recordGhostSample(dt);
-    this.recordReplayFrame(dt);
+    if (!inPractice) {
+      this.recordGhostSample(dt);
+      this.recordReplayFrame(dt);
+    }
 
     // Auto-applied Wave Upgrades every 3 waves (no mid-run selection pause!) & Pacifist Waves
     if (
@@ -2298,7 +2509,10 @@ export class GameScene extends Phaser.Scene {
       enemy.sprite.setScale(1);
 
       // Enemy movement behaviors
-      if (enemy.kind === 'twin') {
+      if (enemy.isPractice) {
+        enemy.vx = 0;
+        enemy.vy = 0;
+      } else if (enemy.kind === 'twin') {
         if ((enemy.stunTimer ?? 0) > 0) {
           enemy.stunTimer = Math.max(0, (enemy.stunTimer ?? 0) - dt);
           enemy.sprite.setTint(Math.sin(this.elapsedRunSec * 36) > 0 ? 0xffffff : 0x38bdf8);
@@ -2531,7 +2745,7 @@ export class GameScene extends Phaser.Scene {
 
       if (enemy.panicked) {
         // Gentle waddle / flee bias when panicked near stretched tether
-        if (enemy.kind === 'drifter' || enemy.kind === 'splitter' || enemy.kind === 'miniorb') {
+        if (!enemy.isPractice && (enemy.kind === 'drifter' || enemy.kind === 'splitter' || enemy.kind === 'miniorb')) {
           const awayAng = Math.atan2(enemy.y - nearY, enemy.x - nearX);
           const waddle = Math.sin(this.elapsedRunSec * 22 + enemy.id) * 0.6;
           enemy.x += Math.cos(awayAng + waddle) * 28 * dt;
@@ -2727,6 +2941,9 @@ export class GameScene extends Phaser.Scene {
         isFever && Math.hypot(enemy.x - this.coreCX, enemy.y - this.coreCY) <= enemy.radius + coreHitRadius;
 
       if (hitCoreA || hitCoreB || hitCoreC) {
+        if (enemy.isPractice) {
+          continue;
+        }
         if (this.gameMode === 'zen') {
           const hitX = hitCoreA ? this.coreAX : hitCoreB ? this.coreBX : this.coreCX;
           const hitY = hitCoreA ? this.coreAY : hitCoreB ? this.coreBY : this.coreCY;
@@ -5450,5 +5667,171 @@ export class GameScene extends Phaser.Scene {
       );
       this.empSubText.setColor(empBlocked ? '#64748b' : '#cbd5e1');
     }
+
+    this.renderTutorialCoach(hg, s);
+  }
+
+  private renderTutorialCoach(hg: Phaser.GameObjects.Graphics, s: number): void {
+    const cg = this.tutorialCoachGraphics;
+    cg.clear();
+
+    if (this.phase !== 'playing' || this.tutorialPhase === 'off' || this.pacifistTimer > 0) {
+      this.tutorialBannerText.setVisible(false);
+      this.tutorialHandLabel.setVisible(false);
+      this.tutorialSkipText.setVisible(false);
+      return;
+    }
+
+    let prompt = '';
+    let borderCol = this.theme.primaryNum;
+    let textCol = this.theme.primaryHex;
+
+    if (this.tutorialPhase === 'move') {
+      prompt = '1/3 FOLLOW THE HAND: MOVE INTO THE GREEN CIRCLE';
+      borderCol = this.theme.primaryNum;
+      textCol = '#e2e8f0';
+    } else if (this.tutorialPhase === 'hold') {
+      prompt = '2/3 HOLD LIKE ME: PRESS & HOLD TO CHARGE';
+      borderCol = this.theme.chargeNum;
+      textCol = this.theme.chargeHex;
+    } else if (this.tutorialPhase === 'release') {
+      prompt = '3/3 RELEASE NOW TO SNAP-SLICE!';
+      borderCol = 0xffffff;
+      textCol = '#ffffff';
+    } else {
+      prompt = 'NICE! SLICE WITH THE BEAM  •  [SPACE] EMP';
+      borderCol = 0x38ef7d;
+      textCol = '#38ef7d';
+    }
+
+    const fade =
+      this.tutorialPhase === 'complete' && this.tutorialTimer > 1.5
+        ? Math.max(0, (2.2 - this.tutorialTimer) / 0.7)
+        : 1;
+    this.tutorialBannerText.setText(prompt).setColor(textCol).setAlpha(fade).setVisible(true);
+
+    const pillW = Math.max(220 * s, this.tutorialBannerText.width * s + 34 * s);
+    const pillH = 26 * s;
+    const bx = this.tutorialBannerText.x - pillW * 0.5;
+    const by = this.tutorialBannerText.y - pillH * 0.5;
+    hg.fillStyle(0x071022, 0.92 * fade);
+    hg.fillRoundedRect(bx, by, pillW, pillH, 9 * s);
+    hg.lineStyle(1.6 * s, borderCol, 0.88 * fade);
+    hg.strokeRoundedRect(bx, by, pillW, pillH, 9 * s);
+
+    if (this.tutorialPhase === 'complete') {
+      this.tutorialHandLabel.setVisible(false);
+      this.tutorialSkipText.setVisible(false);
+      return;
+    }
+
+    // Position slim clickable SKIP >> button next to banner
+    const skipW = 60 * s;
+    const skipX = Math.min(this.arenaW - skipW * 0.5 - 12 * s, bx + pillW + skipW * 0.5 + 8 * s);
+    const skipY = this.tutorialBannerText.y;
+    hg.fillStyle(0x0b1428, 0.88);
+    hg.fillRoundedRect(skipX - skipW * 0.5, skipY - pillH * 0.5, skipW, pillH, 7 * s);
+    hg.lineStyle(1 * s, 0x475569, 0.8);
+    hg.strokeRoundedRect(skipX - skipW * 0.5, skipY - pillH * 0.5, skipW, pillH, 7 * s);
+    this.tutorialSkipText.setPosition(skipX, skipY).setScale(s).setVisible(true);
+    this.tutorialSkipZone.setPosition(skipX, skipY).setSize(skipW + 8 * s, pillH + 6 * s);
+
+    // Practice target landing ring
+    const tzPulse = Math.sin(this.tutorialAnimTime * 5) * 4;
+    const targetRingCol = this.tutorialPhase === 'move' ? 0x38ef7d : this.tutorialPhase === 'hold' ? this.theme.chargeNum : 0xffffff;
+    cg.fillStyle(targetRingCol, 0.06);
+    cg.fillCircle(this.practiceZoneX, this.practiceZoneY, 68 + tzPulse);
+    cg.lineStyle(2, targetRingCol, 0.55);
+    cg.strokeCircle(this.practiceZoneX, this.practiceZoneY, 68 + tzPulse);
+
+    const pulse = (this.tutorialAnimTime * 0.95) % 1;
+    let handX = this.practiceZoneX;
+    let handY = this.practiceZoneY;
+    let handPress = 0;
+    let handRim = this.theme.primaryNum;
+    let handTag = 'FOLLOW ME!';
+    let tagHex = '#00f5d4';
+
+    if (this.tutorialPhase === 'move') {
+      const startX = this.arenaW * 0.5;
+      const startY = this.arenaH * 0.5;
+      // Illuminated path from player's cores to Target Zone
+      cg.fillStyle(0x38ef7d, 0.45);
+      for (let i = 1; i <= 7; i++) {
+        const f = i / 8;
+        cg.fillCircle(Phaser.Math.Linear(this.comX, this.practiceZoneX, f), Phaser.Math.Linear(this.comY, this.practiceZoneY, f), 2.8);
+      }
+
+      const glide = pulse < 0.78 ? pulse / 0.78 : 1;
+      const ease = glide * glide * (3 - 2 * glide);
+      const waveArc = Math.sin(ease * Math.PI) * -28;
+      handX = Phaser.Math.Linear(startX, this.practiceZoneX, ease);
+      handY = Phaser.Math.Linear(startY, this.practiceZoneY, ease) + waveArc;
+
+      // Ghost tether preview gliding with the Hand to show "move like me"
+      const gAng = this.tutorialAnimTime * 2.4;
+      const gr = 32;
+      const gax = handX + Math.cos(gAng) * gr;
+      const gay = handY + Math.sin(gAng) * gr;
+      const gbx = handX - Math.cos(gAng) * gr;
+      const gby = handY - Math.sin(gAng) * gr;
+      cg.lineStyle(2.2, 0x38ef7d, 0.45);
+      cg.beginPath();
+      cg.moveTo(gax, gay);
+      cg.lineTo(gbx, gby);
+      cg.strokePath();
+      cg.fillStyle(0x38ef7d, 0.48);
+      cg.fillCircle(gax, gay, 5.5);
+      cg.fillCircle(gbx, gby, 5.5);
+
+      handRim = 0x38ef7d;
+      handTag = 'FOLLOW MY HAND!';
+      tagHex = '#38ef7d';
+    } else if (this.tutorialPhase === 'hold') {
+      handX = Phaser.Math.Clamp(this.practiceZoneX + 18, 42, this.arenaW - 42);
+      handY = Phaser.Math.Clamp(this.practiceZoneY + 24, this.comMinY + 24, this.arenaH - 42);
+      const pressCycle = (this.tutorialAnimTime * 0.9) % 1;
+      handPress = pressCycle < 0.72 ? Math.min(1, pressCycle / 0.25) : 1 - (pressCycle - 0.72) / 0.28;
+
+      const coilR = Phaser.Math.Linear(48, 16, handPress);
+      cg.lineStyle(2.2, this.theme.chargeNum, 0.85 * (1 - pressCycle * 0.35));
+      cg.strokeCircle(this.practiceZoneX, this.practiceZoneY, coilR);
+      cg.lineStyle(3.2, this.theme.chargeNum, 0.92);
+      cg.beginPath();
+      cg.arc(handX, handY, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pressCycle, false);
+      cg.strokePath();
+
+      handRim = this.theme.chargeNum;
+      handTag = 'HOLD LIKE ME!';
+      tagHex = this.theme.chargeHex;
+    } else {
+      const snapCycle = (this.tutorialAnimTime * 1.25) % 1;
+      const lift = Math.sin(Math.min(1, snapCycle * 1.4) * Math.PI) * 18;
+      handX = Phaser.Math.Clamp(this.practiceZoneX + 18, 42, this.arenaW - 42);
+      handY = Phaser.Math.Clamp(this.practiceZoneY + 24 - lift, this.comMinY + 24, this.arenaH - 42);
+      handPress = 0;
+
+      cg.lineStyle(2.5, 0xffffff, 0.92 * (1 - snapCycle));
+      cg.strokeCircle(this.practiceZoneX, this.practiceZoneY, 22 + snapCycle * 86);
+
+      handRim = 0xffffff;
+      handTag = 'NOW RELEASE!';
+      tagHex = '#ffffff';
+    }
+
+    drawNeonHand(cg, handX, handY, {
+      scale: 1.24,
+      alpha: 0.96,
+      press: handPress,
+      rimColor: handRim,
+      tilt: this.tutorialPhase === 'move' ? 0.1 : 0
+    });
+
+    this.tutorialHandLabel
+      .setPosition(handX + 8, Math.max(this.comMinY + 24, handY - 24))
+      .setText(handTag)
+      .setColor(tagHex)
+      .setScale(s)
+      .setVisible(true);
   }
 }

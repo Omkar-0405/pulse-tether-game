@@ -129,7 +129,8 @@ const STORAGE_KEYS = {
   unlockedSkins: 'pulse_tether_unlocked_skins',
   selectedSkin: 'pulse_tether_selected_skin',
   ghostRun: 'pulse_tether_ghost_run',
-  dailyBest: 'pulse_tether_daily_best'
+  dailyBest: 'pulse_tether_daily_best',
+  tutorialDone: 'pulse_tether_hand_guide_v2'
 };
 
 const DAILY_MUTATORS: readonly Omit<DailyChallengeConfig, 'dateKey' | 'seed'>[] = [
@@ -659,6 +660,14 @@ class PortalSDKController {
       this.writeData(STORAGE_KEYS.dailyBest, JSON.stringify({ dateKey, score: best }));
     }
     return best;
+  }
+
+  public hasCompletedTutorial(): boolean {
+    return this.readData(STORAGE_KEYS.tutorialDone) === '1';
+  }
+
+  public markTutorialCompleted(): void {
+    this.writeData(STORAGE_KEYS.tutorialDone, '1');
   }
 }
 

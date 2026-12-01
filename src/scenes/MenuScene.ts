@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { drawNeonHand } from '../systems/HandRenderer';
 import { GameMode, PortalSDK, SKIN_ORDER, SKIN_THEMES, SkinId } from '../systems/PortalSDK';
 import { SoundFX } from '../systems/SoundFX';
 
@@ -67,6 +68,7 @@ interface DemoSpark {
 type MenuHitTarget =
   | { kind: 'play' }
   | { kind: 'mute' }
+  | { kind: 'guide' }
   | { kind: 'skin'; skinId: SkinId }
   | { kind: 'mode'; mode: GameMode };
 
@@ -91,8 +93,9 @@ export class MenuScene extends Phaser.Scene {
   private demoGraphics!: Phaser.GameObjects.Graphics;
   private demoCoreA!: Phaser.GameObjects.Image;
   private demoCoreB!: Phaser.GameObjects.Image;
-  private demoHoldLabel!: Phaser.GameObjects.Text;
-  private demoArenaLabel!: Phaser.GameObjects.Text;
+  private demoStepLabels: Phaser.GameObjects.Text[] = [];
+  private demoActionLabel!: Phaser.GameObjects.Text;
+  private demoCaptionLabel!: Phaser.GameObjects.Text;
 
   private badgeBg!: Phaser.GameObjects.Graphics;
   private bestText!: Phaser.GameObjects.Text;
@@ -105,6 +108,9 @@ export class MenuScene extends Phaser.Scene {
   private muteBtnBg!: Phaser.GameObjects.Graphics;
   private muteBtnText!: Phaser.GameObjects.Text;
   private muteRect = { x: 1170, y: 42, w: 156, h: 40 };
+  private guideBtnBg!: Phaser.GameObjects.Graphics;
+  private guideBtnText!: Phaser.GameObjects.Text;
+  private guideRect = { x: 1068, y: 42, w: 34, h: 34 };
   private muteFloatY = 0;
   private mutePunchScale = 1;
   private muteSliceCooldown = 0;
@@ -164,12 +170,11 @@ export class MenuScene extends Phaser.Scene {
   private titleSpanRight = 0;
   private titleCenterY = 96;
 
-  // Animated zero-text demo state (stored in local 600x228 demo coords)
+  // Animated 3-step tutorial demo state (stored in local 600x228 demo coords)
   private demoTimer = 0;
-  private readonly demoDuration = 3.1;
-  private demoHex1Alive = true;
-  private demoHex2Alive = true;
-  private demoLastPhase: 'hold' | 'slice' | 'rest' | '' = '';
+  private readonly demoDuration = 4.6;
+  private demoHexAlive: [boolean, boolean, boolean] = [true, true, true];
+  private demoLastPhase: 'steer' | 'hold' | 'slice' | 'reset' | '' = '';
   private demoHalves: DemoSliceHalf[] = [];
   private demoSparks: DemoSpark[] = [];
 
@@ -189,9 +194,9 @@ export class MenuScene extends Phaser.Scene {
     this.skinCards = [];
     this.modeTabs = [];
     this.titleLetters = [];
+    this.demoStepLabels = [];
     this.demoTimer = 0;
-    this.demoHex1Alive = true;
-    this.demoHex2Alive = true;
+    this.demoHexAlive = [true, true, true];
     this.demoLastPhase = '';
     this.demoHalves = [];
     this.demoSparks = [];
@@ -359,24 +364,39 @@ export class MenuScene extends Phaser.Scene {
     this.demoCoreA = this.add.image(0, 0, activeTheme.coreTexture).setScale(0.62).setDepth(4);
     this.demoCoreB = this.add.image(0, 0, activeTheme.coreTexture).setScale(0.62).setDepth(4);
 
-    this.demoHoldLabel = this.add
-      .text(0, 0, 'HOLD TO CHARGE', {
+    for (const title of ['1. STEER', '2. HOLD', '3. SLICE']) {
+      const stepTxt = this.add
+        .text(0, 0, title, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#94a3b8',
+          letterSpacing: 1.2
+        })
+        .setOrigin(0.5)
+        .setDepth(4);
+      this.demoStepLabels.push(stepTxt);
+    }
+
+    this.demoActionLabel = this.add
+      .text(0, 0, '', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '10px',
-        fontStyle: 'bold',
-        color: '#94a3b8',
-        letterSpacing: 1.2
+        fontStyle: '900',
+        color: '#ffffff',
+        letterSpacing: 1
       })
       .setOrigin(0.5)
-      .setDepth(4);
+      .setDepth(5)
+      .setVisible(false);
 
-    this.demoArenaLabel = this.add
-      .text(0, 0, 'SWEEP TETHER TO SLICE SHAPES', {
+    this.demoCaptionLabel = this.add
+      .text(0, 0, 'MOVE CURSOR / FINGER TO STEER YOUR CORES', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '10px',
         fontStyle: 'bold',
-        color: '#94a3b8',
-        letterSpacing: 1.4
+        color: '#cbd5e1',
+        letterSpacing: 1.2
       })
       .setOrigin(0.5)
       .setDepth(4);
@@ -677,6 +697,17 @@ export class MenuScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(8);
+
+    this.guideBtnBg = this.add.graphics().setDepth(7);
+    this.guideBtnText = this.add
+      .text(0, 0, '?', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '15px',
+        fontStyle: '900',
+        color: '#38bdf8'
+      })
+      .setOrigin(0.5)
+      .setDepth(8);
   }
 
   private createInteractiveTether(): void {
@@ -805,6 +836,8 @@ export class MenuScene extends Phaser.Scene {
           SoundFX.toggleMute();
           this.mutePunchScale = 1.15;
           this.drawMuteButton();
+        } else if (this.downTarget.kind === 'guide') {
+          this.startRun(true);
         } else if (this.downTarget.kind === 'skin') {
           void this.handleSkinClick(this.downTarget.skinId);
         } else if (this.downTarget.kind === 'mode') {
@@ -857,6 +890,13 @@ export class MenuScene extends Phaser.Scene {
       Math.abs(y - my) <= this.muteRect.h * 0.5
     ) {
       return { kind: 'mute' };
+    }
+
+    if (
+      Math.abs(x - this.guideRect.x) <= this.guideRect.w * 0.5 &&
+      Math.abs(y - (this.guideRect.y + this.muteFloatY)) <= this.guideRect.h * 0.5
+    ) {
+      return { kind: 'guide' };
     }
 
     for (const tab of this.modeTabs) {
@@ -1001,6 +1041,27 @@ export class MenuScene extends Phaser.Scene {
     this.muteBtnText.setPosition(x + 7 * this.mutePunchScale, drawY).setScale(this.mutePunchScale);
     this.muteBtnText.setText(muted ? 'AUDIO: OFF' : 'AUDIO: ON');
     this.muteBtnText.setColor(muted ? '#ff8fa3' : '#00f5d4');
+
+    const { x: gx, y: gy, w: gw, h: gh } = this.guideRect;
+    const theme = PortalSDK.getActiveTheme();
+    this.guideBtnBg.clear();
+    this.drawChamferPanel(
+      this.guideBtnBg,
+      gx - gw * 0.5,
+      gy + dy - gh * 0.5,
+      gw,
+      gh,
+      7,
+      0x0a1124,
+      0.92,
+      theme.primaryNum,
+      0.78,
+      1.3,
+      0.1,
+      0.16,
+      0.12
+    );
+    this.guideBtnText.setPosition(gx, gy + dy).setColor(theme.primaryHex);
   }
 
   private layoutScene(): void {
@@ -1053,10 +1114,17 @@ export class MenuScene extends Phaser.Scene {
     this.bestText.setPosition(pad + badgeW * 0.5 + 8, iconY);
     this.bestText.setFontSize(w < 520 ? '12px' : w < 720 ? '14px' : '16px');
 
-    // Top-right AUDIO chamfered toggle
+    // Top-right AUDIO + Practice Guide '?' chamfered toggles
     const muteW = Phaser.Math.Clamp(Math.round(w * 0.3), 114, 148);
     this.muteRect = { x: w - pad - muteW * 0.5, y: topY + pillH * 0.5, w: muteW, h: pillH };
+    this.guideRect = {
+      x: this.muteRect.x - muteW * 0.5 - 8 - pillH * 0.5,
+      y: topY + pillH * 0.5,
+      w: pillH,
+      h: pillH
+    };
     this.muteBtnText.setFontSize(w < 520 ? '11px' : '12.5px');
+    this.guideBtnText.setFontSize(w < 520 ? '13px' : '15px');
     this.drawMuteButton();
 
     // Sliceable individual Title Letters + Subtitle + Drag Hint
@@ -1238,12 +1306,16 @@ export class MenuScene extends Phaser.Scene {
     const demoOy = this.demoBox.y + (demoH - 228 * ds) * 0.5;
     const showDemoLabels = demoH >= 92;
     const labelFontSize = Math.max(8.5, Math.round(10 * ds));
-    this.demoHoldLabel
-      .setPosition(demoOx + 102 * ds, demoOy + 200 * ds)
-      .setFontSize(`${labelFontSize}px`)
-      .setVisible(showDemoLabels);
-    this.demoArenaLabel
-      .setPosition(demoOx + 400 * ds, demoOy + 200 * ds)
+    const stepXs = [120, 300, 480];
+    this.demoStepLabels.forEach((stepTxt, idx) => {
+      stepTxt
+        .setPosition(demoOx + stepXs[idx] * ds, demoOy + 24 * ds)
+        .setFontSize(`${Math.max(8, Math.round(9.5 * ds))}px`)
+        .setVisible(showDemoLabels);
+    });
+    this.demoActionLabel.setFontSize(`${labelFontSize}px`);
+    this.demoCaptionLabel
+      .setPosition(demoOx + 300 * ds, demoOy + 203 * ds)
       .setFontSize(`${labelFontSize}px`)
       .setVisible(showDemoLabels);
 
@@ -1514,10 +1586,10 @@ export class MenuScene extends Phaser.Scene {
     });
   }
 
-  private startRun(): void {
+  private startRun(forceTutorial = false): void {
     SoundFX.unlock();
     SoundFX.playUI('click');
-    this.scene.start('GameScene', { mode: PortalSDK.getSelectedMode() });
+    this.scene.start('GameScene', { mode: PortalSDK.getSelectedMode(), forceTutorial });
   }
 
   public update(_time: number, delta: number): void {
@@ -2196,8 +2268,7 @@ export class MenuScene extends Phaser.Scene {
     this.demoTimer += dt;
     if (this.demoTimer >= this.demoDuration) {
       this.demoTimer %= this.demoDuration;
-      this.demoHex1Alive = true;
-      this.demoHex2Alive = true;
+      this.demoHexAlive = [true, true, true];
       this.demoHalves = [];
     }
 
@@ -2214,74 +2285,147 @@ export class MenuScene extends Phaser.Scene {
     const sx = (lx: number): number => ox + lx * s;
     const sy = (ly: number): number => oy + ly * s;
 
-    const lCx = 400;
-    const lCy = 104;
-    const lIconX = 102;
-    const lIconY = 100;
-    const hex1X = lCx - 78;
-    const hex1Y = lCy - 16;
-    const hex2X = lCx + 82;
-    const hex2Y = lCy + 14;
+    const startX = 148;
+    const startY = 122;
+    const targetX = 414;
+    const targetY = 112;
+    const enemyTargets = [
+      { x: 364, y: 82, hitTime: 2.66 },
+      { x: 438, y: 136, hitTime: 2.79 },
+      { x: 474, y: 92, hitTime: 2.94 }
+    ];
 
+    let curX = startX;
+    let curY = startY;
+    let comX = startX;
+    let comY = startY;
     let charge = 0;
-    let radius = 52;
+    let radius = 44;
     let angle = t * 2.2;
-    let isHolding = false;
-    let isSlicing = false;
+    let phase: 'steer' | 'hold' | 'slice' | 'reset' = 'steer';
 
-    if (t < 1.45) {
-      isHolding = true;
-      const p = t / 1.45;
-      charge = Math.min(1, p * 1.15);
-      radius = Phaser.Math.Linear(52, 22, Math.pow(p, 0.8));
-      angle = t * (2.5 + p * 5.2);
-    } else if (t < 2.25) {
-      isSlicing = true;
-      const p = (t - 1.45) / 0.8;
-      charge = Math.max(0, 1 - p * 1.4);
-      const arc = Math.sin(p * Math.PI);
-      radius = 22 + arc * 76 + (1 - arc) * 32;
-      angle = 1.45 * 7.7 + (t - 1.45) * 6.5;
+    if (t < 1.25) {
+      phase = 'steer';
+      const p = t / 1.25;
+      const easeCur = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const comRaw = Phaser.Math.Clamp((p - 0.12) / 0.88, 0, 1);
+      const easeCom = comRaw * comRaw * (3 - 2 * comRaw);
+      curX = Phaser.Math.Linear(startX, targetX, easeCur);
+      curY = Phaser.Math.Linear(startY, targetY, easeCur);
+      comX = Phaser.Math.Linear(startX, targetX, easeCom);
+      comY = Phaser.Math.Linear(startY, targetY, easeCom);
+      radius = 44;
+      angle = t * 2.2;
+    } else if (t < 2.55) {
+      phase = 'hold';
+      const p = (t - 1.25) / 1.3;
+      curX = targetX;
+      curY = targetY;
+      comX = targetX;
+      comY = targetY;
+      charge = Math.min(1, p * 1.12);
+      radius = Phaser.Math.Linear(44, 16, Math.pow(p, 0.78));
+      angle = 1.25 * 2.2 + (t - 1.25) * (2.6 + p * 6.4);
+    } else if (t < 3.85) {
+      phase = 'slice';
+      const p = (t - 2.55) / 1.3;
+      const lift = Math.sin(Math.min(1, p * 3.2) * Math.PI) * 6;
+      curX = targetX;
+      curY = targetY - lift;
+      comX = targetX;
+      comY = targetY;
+      charge = Math.max(0, 1 - p * 1.6);
+      const arc = Math.sin(Math.min(1, p * 1.12) * Math.PI);
+      radius = 16 + arc * 62 + (1 - arc) * 28;
+      angle = 1.25 * 2.2 + 1.3 * 9.0 + (t - 2.55) * 7.8;
 
-      if (prevTimer <= 1.62 && t > 1.62 && this.demoHex1Alive) {
-        this.demoHex1Alive = false;
-        this.spawnDemoSlice(hex1X, hex1Y, theme.chargeNum);
-      }
-      if (prevTimer <= 1.76 && t > 1.76 && this.demoHex2Alive) {
-        this.demoHex2Alive = false;
-        this.spawnDemoSlice(hex2X, hex2Y, theme.chargeNum);
-      }
+      enemyTargets.forEach((enemy, idx) => {
+        if (prevTimer <= enemy.hitTime && t > enemy.hitTime && this.demoHexAlive[idx]) {
+          this.demoHexAlive[idx] = false;
+          this.spawnDemoSlice(enemy.x, enemy.y, theme.chargeNum);
+        }
+      });
     } else {
-      const p = (t - 2.25) / (this.demoDuration - 2.25);
-      radius = Phaser.Math.Linear(46, 52, p);
-      angle = 1.45 * 7.7 + 0.8 * 6.5 + (t - 2.25) * 2.2;
+      phase = 'reset';
+      const p = (t - 3.85) / (this.demoDuration - 3.85);
+      const ease = p * p * (3 - 2 * p);
+      curX = Phaser.Math.Linear(targetX, startX, ease);
+      curY = Phaser.Math.Linear(targetY, startY, ease);
+      comX = curX;
+      comY = curY;
+      radius = Phaser.Math.Linear(44, 44, ease);
+      angle = 1.25 * 2.2 + 1.3 * 9.0 + 1.3 * 7.8 + (t - 3.85) * 2.2;
     }
 
-    const phase: 'hold' | 'slice' | 'rest' = isHolding ? 'hold' : isSlicing ? 'slice' : 'rest';
+    // Update step pills, caption, and cursor action tag cleanly
+    const activeStepIdx = phase === 'steer' ? 0 : phase === 'hold' ? 1 : phase === 'slice' ? 2 : -1;
     if (phase !== this.demoLastPhase) {
       this.demoLastPhase = phase;
-      if (phase === 'hold') {
-        this.demoHoldLabel.setText('HOLD TO CHARGE').setColor(theme.chargeHex);
+      this.demoStepLabels.forEach((lbl, idx) => {
+        const active = idx === activeStepIdx;
+        lbl.setColor(active ? (idx === 1 ? theme.chargeHex : '#ffffff') : '#64748b');
+      });
+      if (phase === 'steer') {
+        this.demoCaptionLabel.setText('STEP 1: MOVE CURSOR / FINGER TO STEER CORES').setColor('#cbd5e1');
+      } else if (phase === 'hold') {
+        this.demoCaptionLabel.setText('STEP 2: PRESS & HOLD TO COIL & CHARGE POWER').setColor(theme.chargeHex);
       } else if (phase === 'slice') {
-        this.demoHoldLabel.setText('RELEASE TO SLICE!').setColor('#ffffff');
+        this.demoCaptionLabel.setText('STEP 3: RELEASE TO SNAP-SLICE ENEMIES!').setColor(theme.primaryHex);
       } else {
-        this.demoHoldLabel.setText('CHARGE & SNAP').setColor('#94a3b8');
+        this.demoCaptionLabel.setText('KEEP CORES SAFE  •  PRESS [SPACE] FOR EMP BLAST').setColor('#94a3b8');
       }
     }
 
-    // Subtle radar ring ground in right demo arena
-    g.lineStyle(1, theme.primaryNum, 0.1);
-    g.strokeCircle(sx(lCx), sy(lCy), 74 * s);
-    g.lineStyle(1, 0x334155, 0.22);
-    g.strokeCircle(sx(lCx), sy(lCy), 44 * s);
+    // Top 3-step guide strip pills & connectors
+    const stepXs = [120, 300, 480];
+    g.lineStyle(1.4 * s, 0x1e3a5f, 0.75);
+    g.beginPath();
+    g.moveTo(sx(176), sy(24));
+    g.lineTo(sx(244), sy(24));
+    g.moveTo(sx(356), sy(24));
+    g.lineTo(sx(424), sy(24));
+    g.strokePath();
 
-    const ax = sx(lCx + Math.cos(angle) * radius);
-    const ay = sy(lCy + Math.sin(angle) * radius);
-    const bx = sx(lCx - Math.cos(angle) * radius);
-    const by = sy(lCy - Math.sin(angle) * radius);
+    stepXs.forEach((lx, idx) => {
+      const active = idx === activeStepIdx;
+      const col = idx === 1 ? theme.chargeNum : theme.primaryNum;
+      const pw = 104 * s;
+      const ph = 18 * s;
+      const px = sx(lx) - pw * 0.5;
+      const py = sy(24) - ph * 0.5;
+      g.fillStyle(active ? col : 0x091224, active ? 0.22 : 0.78);
+      g.fillRoundedRect(px, py, pw, ph, 5 * s);
+      g.lineStyle((active ? 1.5 : 1) * s, active ? col : 0x2c3b59, active ? 0.95 : 0.75);
+      g.strokeRoundedRect(px, py, pw, ph, 5 * s);
+    });
 
-    this.demoCoreA.setPosition(ax, ay).setScale(0.6 * s);
-    this.demoCoreB.setPosition(bx, by).setScale(0.6 * s);
+    // Subtle steering path & target ring in arena
+    g.lineStyle(1 * s, theme.primaryNum, 0.1);
+    g.strokeCircle(sx(targetX), sy(targetY), 76 * s);
+
+    if (phase === 'steer') {
+      const steps = 10;
+      g.fillStyle(theme.primaryNum, 0.35);
+      for (let i = 1; i < steps; i++) {
+        const frac = i / steps;
+        const dx = Phaser.Math.Linear(comX, curX, frac);
+        const dy = Phaser.Math.Linear(comY, curY, frac);
+        g.fillCircle(sx(dx), sy(dy), 1.6 * s);
+      }
+      g.lineStyle(1.4 * s, theme.primaryNum, 0.48);
+      g.beginPath();
+      g.moveTo(sx(comX), sy(comY));
+      g.lineTo(sx(curX), sy(curY));
+      g.strokePath();
+    }
+
+    const ax = sx(comX + Math.cos(angle) * radius);
+    const ay = sy(comY + Math.sin(angle) * radius);
+    const bx = sx(comX - Math.cos(angle) * radius);
+    const by = sy(comY - Math.sin(angle) * radius);
+
+    this.demoCoreA.setPosition(ax, ay).setScale(0.56 * s);
+    this.demoCoreB.setPosition(bx, by).setScale(0.56 * s);
     this.demoCoreA.rotation = angle;
     this.demoCoreB.rotation = angle + Math.PI;
 
@@ -2290,62 +2434,82 @@ export class MenuScene extends Phaser.Scene {
     const interp = Phaser.Display.Color.Interpolate.ColorWithColor(c1, c2, 100, Math.round(charge * 100));
     const tetherColor = Phaser.Display.Color.GetColor(interp.r, interp.g, interp.b);
 
-    // Crescent orbit motion arcs trailing behind both demo cores
-    const arcSpan = isSlicing ? 1.45 : 0.72 + charge * 0.55;
+    // Trailing crescent sweep arcs behind cores
+    const isSlicing = phase === 'slice';
+    const isHolding = phase === 'hold';
+    const arcSpan = isSlicing ? 1.45 : isHolding ? 0.8 + charge * 0.5 : 0.45;
     for (const baseAng of [angle, angle + Math.PI]) {
-      g.lineStyle(10 * s, tetherColor, isSlicing ? 0.24 : 0.12);
+      g.lineStyle(8.5 * s, tetherColor, isSlicing ? 0.24 : 0.11);
       g.beginPath();
-      g.arc(sx(lCx), sy(lCy), radius * s, baseAng - arcSpan, baseAng, false);
+      g.arc(sx(comX), sy(comY), radius * s, baseAng - arcSpan, baseAng, false);
       g.strokePath();
 
-      g.lineStyle(3.5 * s, isSlicing ? 0xffffff : theme.primaryNum, isSlicing ? 0.72 : 0.45);
+      g.lineStyle(2.8 * s, isSlicing ? 0xffffff : theme.primaryNum, isSlicing ? 0.72 : 0.4);
       g.beginPath();
-      g.arc(sx(lCx), sy(lCy), radius * s, baseAng - arcSpan * 0.75, baseAng, false);
+      g.arc(sx(comX), sy(comY), radius * s, baseAng - arcSpan * 0.72, baseAng, false);
       g.strokePath();
     }
 
-    const beamWidth = (isSlicing ? 6.5 : 3 + charge * 4) * s;
-    g.lineStyle(beamWidth * 2.3, tetherColor, 0.25);
+    const beamWidth = (isSlicing ? 6 : 2.8 + charge * 3.8) * s;
+    g.lineStyle(beamWidth * 2.2, tetherColor, 0.26);
     g.beginPath();
     g.moveTo(ax, ay);
     g.lineTo(bx, by);
     g.strokePath();
 
-    g.lineStyle(beamWidth, isSlicing ? 0xffffff : tetherColor, 0.95);
+    g.lineStyle(beamWidth, isSlicing ? 0xffffff : tetherColor, 0.96);
     g.beginPath();
     g.moveTo(ax, ay);
     g.lineTo(bx, by);
     g.strokePath();
 
-    const drawDemoHex = (lx: number, ly: number): void => {
-      const hx = sx(lx);
+    // Draw enemy target hexagons (panicking when coiling nearby; respawning preview in reset)
+    const drawDemoHex = (lx: number, ly: number, alpha: number, panic: boolean): void => {
+      const jitterX = panic ? Math.sin(this.vfxPhase * 34 + lx) * 1.4 : 0;
+      const hx = sx(lx + jitterX);
       const hy = sy(ly);
-      g.fillStyle(0x3b0a22, 0.85);
+      g.fillStyle(0x3b0a22, 0.84 * alpha);
       g.beginPath();
       for (let i = 0; i <= 6; i++) {
         const a = (i / 6) * Math.PI * 2;
-        const px = hx + Math.cos(a) * 15 * s;
-        const py = hy + Math.sin(a) * 15 * s;
+        const px = hx + Math.cos(a) * 14 * s;
+        const py = hy + Math.sin(a) * 14 * s;
         if (i === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
       }
       g.closePath();
       g.fillPath();
-      g.lineStyle(5 * s, 0xff2a6d, 0.24);
+      g.lineStyle(4.5 * s, 0xff2a6d, 0.24 * alpha);
       g.strokePath();
-      g.lineStyle(2 * s, 0xff4d6d, 0.98);
+      g.lineStyle(1.9 * s, 0xff4d6d, 0.98 * alpha);
       g.strokePath();
+
+      // Expressive miniature eyes inside demo hexagons
+      const eyeY = hy - 1 * s;
+      const eyeOff = 4.2 * s;
+      g.fillStyle(0xffffff, 0.9 * alpha);
+      g.fillCircle(hx - eyeOff, eyeY, (panic ? 2.2 : 1.5) * s);
+      g.fillCircle(hx + eyeOff, eyeY, (panic ? 2.2 : 1.5) * s);
     };
 
-    if (this.demoHex1Alive) drawDemoHex(hex1X, hex1Y);
-    if (this.demoHex2Alive) drawDemoHex(hex2X, hex2Y);
+    if (phase === 'reset') {
+      const respawnAlpha = Math.max(0.15, (t - 3.85) / (this.demoDuration - 3.85)) * 0.55;
+      enemyTargets.forEach((enemy) => drawDemoHex(enemy.x, enemy.y, respawnAlpha, false));
+    } else {
+      enemyTargets.forEach((enemy, idx) => {
+        if (this.demoHexAlive[idx]) {
+          drawDemoHex(enemy.x, enemy.y, 1, isHolding);
+        }
+      });
+    }
 
+    // Halves & sparks from demo slices
     for (let i = this.demoHalves.length - 1; i >= 0; i--) {
       const half = this.demoHalves[i];
       half.x += half.vx * dt;
       half.y += half.vy * dt;
       half.angle += half.vAngle * dt;
-      half.alpha -= dt * 1.8;
+      half.alpha -= dt * 1.65;
       if (half.alpha <= 0) {
         this.demoHalves.splice(i, 1);
         continue;
@@ -2356,8 +2520,8 @@ export class MenuScene extends Phaser.Scene {
       g.beginPath();
       for (let k = 0; k <= 3; k++) {
         const a = half.angle + (k / 3) * Math.PI;
-        const px = hx + Math.cos(a) * 15 * s;
-        const py = hy + Math.sin(a) * 15 * s;
+        const px = hx + Math.cos(a) * 14 * s;
+        const py = hy + Math.sin(a) * 14 * s;
         if (k === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
       }
@@ -2375,83 +2539,56 @@ export class MenuScene extends Phaser.Scene {
         continue;
       }
       g.fillStyle(sp.color, sp.life / sp.maxLife);
-      g.fillCircle(sx(sp.x), sy(sp.y), 2.5 * s);
+      g.fillCircle(sx(sp.x), sy(sp.y), 2.4 * s);
     }
 
-    const iconX = sx(lIconX);
-    const iconY = sy(lIconY);
-    g.fillStyle(theme.chargeNum, 0.08 + charge * 0.08);
-    g.fillCircle(iconX, iconY, 44 * s);
-    for (const [ringR, ringAlpha] of [
-      [42, 0.2],
-      [33, 0.34],
-      [23, 0.5]
-    ] as const) {
-      g.lineStyle(1.4 * s, theme.chargeNum, ringAlpha);
-      g.strokeCircle(iconX, iconY, ringR * s);
-    }
-
-    if (charge > 0.02) {
-      g.lineStyle(5 * s, tetherColor, 0.28);
-      g.beginPath();
-      g.arc(iconX, iconY, 33 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge, false);
-      g.strokePath();
-
-      g.lineStyle(3.2 * s, 0xffffff, 0.92);
-      g.beginPath();
-      g.arc(iconX, iconY, 33 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge, false);
-      g.strokePath();
-    }
-
+    // Hold gauge, release shockwave & animated holographic cursor pointer
+    const cSx = sx(curX);
+    const cSy = sy(curY);
     if (isHolding) {
-      const pressPulse = (t * 2.5) % 1;
-      g.lineStyle(2 * s, theme.primaryNum, 1 - pressPulse);
-      g.strokeCircle(iconX, iconY, (16 + pressPulse * 16) * s);
-      g.fillStyle(theme.chargeNum, 0.95);
-      g.fillCircle(iconX, iconY, 13 * s);
-      g.lineStyle(2.5 * s, 0xffffff, 0.9);
-      g.strokeCircle(iconX, iconY, 13 * s);
-
-      const arrowOffset = (52 - pressPulse * 10) * s;
-      g.lineStyle(2.5 * s, theme.chargeNum, 0.9);
-      for (const dir of [-1, 1]) {
-        const axPos = iconX + dir * arrowOffset;
-        g.beginPath();
-        g.moveTo(axPos + dir * 7 * s, iconY - 6 * s);
-        g.lineTo(axPos, iconY);
-        g.lineTo(axPos + dir * 7 * s, iconY + 6 * s);
-        g.strokePath();
-      }
-    } else if (isSlicing) {
-      const relP = (t - 1.45) / 0.8;
-      const burstAlpha = Math.max(0, 1 - relP * 1.2);
-      g.lineStyle(2.5 * s, 0xffffff, burstAlpha);
-      g.strokeCircle(iconX, iconY, (18 + relP * 38) * s);
-      g.lineStyle(2 * s, theme.primaryNum, 0.55);
-      g.strokeCircle(iconX, iconY, 14 * s);
-
-      const arrowOffset = (26 + relP * 26) * s;
-      g.lineStyle(2.5 * s, 0xffffff, burstAlpha);
-      for (const dir of [-1, 1]) {
-        const axPos = iconX + dir * arrowOffset;
-        g.beginPath();
-        g.moveTo(axPos - dir * 7 * s, iconY - 6 * s);
-        g.lineTo(axPos, iconY);
-        g.lineTo(axPos - dir * 7 * s, iconY + 6 * s);
-        g.strokePath();
-      }
-    } else {
-      g.lineStyle(2 * s, theme.primaryNum, 0.7);
-      g.strokeCircle(iconX, iconY, 15 * s);
-      g.fillStyle(theme.primaryNum, 0.25);
-      g.fillCircle(iconX, iconY, 10 * s);
+      const pulse = ((t - 1.25) * 2.2) % 1;
+      g.lineStyle(1.8 * s, theme.chargeNum, (1 - pulse) * 0.9);
+      g.strokeCircle(cSx, cSy, (12 + pulse * 18) * s);
+      g.lineStyle(3.2 * s, theme.chargeNum, 0.95);
+      g.beginPath();
+      g.arc(cSx, cSy, 27 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge, false);
+      g.strokePath();
+    } else if (isSlicing && t < 3.1) {
+      const relP = (t - 2.55) / 0.55;
+      g.lineStyle(2.4 * s, 0xffffff, Math.max(0, 1 - relP));
+      g.strokeCircle(cSx, cSy, (16 + relP * 44) * s);
     }
 
-    g.lineStyle(1, 0x1e325c, 0.75);
-    g.beginPath();
-    g.moveTo(sx(200), y + 18 * s);
-    g.lineTo(sx(200), y + h - 18 * s);
-    g.strokePath();
+    // Stylized glowing pointing/pressing hand
+    drawNeonHand(g, cSx, cSy, {
+      scale: s * 0.92,
+      alpha: 0.98,
+      press: isHolding ? 1 : 0,
+      rimColor: isHolding ? theme.chargeNum : theme.primaryNum,
+      tilt: phase === 'steer' ? 0.08 : 0
+    });
+
+    // Floating micro action label beside cursor/slices
+    const showAction = h >= 92 && (phase === 'hold' || (phase === 'slice' && t < 3.65));
+    this.demoActionLabel.setVisible(showAction);
+    if (showAction) {
+      if (phase === 'hold') {
+        this.demoActionLabel
+          .setPosition(cSx, cSy - 34 * s)
+          .setText(`HOLD ${Math.round(charge * 100)}%`)
+          .setColor(theme.chargeHex);
+      } else if (t < 2.95) {
+        this.demoActionLabel
+          .setPosition(cSx, cSy - 32 * s)
+          .setText('RELEASE!')
+          .setColor('#ffffff');
+      } else {
+        this.demoActionLabel
+          .setPosition(cSx, cSy - 36 * s)
+          .setText('SLICE! x3')
+          .setColor('#ffd166');
+      }
+    }
   }
 
   private spawnDemoSlice(sx: number, sy: number, color: number): void {
