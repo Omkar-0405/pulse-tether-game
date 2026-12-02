@@ -1530,7 +1530,7 @@ export class MenuScene extends Phaser.Scene {
         card.statusText.setText('SELECT');
         card.statusText.setColor('#94a3b8');
       } else {
-        card.statusText.setText('AD TO UNLOCK');
+        card.statusText.setText('UNLOCK');
         card.statusText.setColor('#ffd166');
       }
     }

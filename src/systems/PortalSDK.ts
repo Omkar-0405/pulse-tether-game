@@ -1,5 +1,3 @@
-import { SoundFX } from './SoundFX';
-
 export type SkinId = 'cyber_cyan' | 'solar_flare' | 'void_sawblade';
 export type GameMode = 'classic' | 'zen' | 'daily';
 export type DailyMutatorId =
@@ -362,123 +360,9 @@ class PortalSDKController {
     }
   }
 
-  public async showRewardedAd(reason: RewardedAdReason, label?: string): Promise<boolean> {
-    if (this.adInProgress) return false;
-    this.adInProgress = true;
-    SoundFX.setAdDuck(true);
-
-    try {
-      if (this.backend === 'crazygames' && window.CrazyGames?.SDK?.ad?.requestAd) {
-        const granted = await new Promise<boolean>((resolve) => {
-          window.CrazyGames?.SDK?.ad?.requestAd?.('rewarded', {
-            adFinished: () => resolve(true),
-            adError: () => resolve(false)
-          });
-        });
-        return granted;
-      }
-
-      if (this.backend === 'poki' && window.PokiSDK?.rewardedBreak) {
-        const granted = await window.PokiSDK.rewardedBreak();
-        return Boolean(granted);
-      }
-
-      return await this.runSimulatedRewardedAd(reason, label);
-    } catch {
-      return false;
-    } finally {
-      SoundFX.setAdDuck(false);
-      this.adInProgress = false;
-    }
-  }
-
-  private runSimulatedRewardedAd(reason: RewardedAdReason, label?: string): Promise<boolean> {
-    const titleMap: Record<RewardedAdReason, string> = {
-      tether_repair: 'TETHER REPAIR',
-      emp_overload: 'EMP OVERLOAD',
-      unlock_skin: 'SKIN UNLOCK'
-    };
-
-    const subtitle = label ?? titleMap[reason];
-
-    return new Promise<boolean>((resolve) => {
-      if (typeof document === 'undefined') {
-        resolve(true);
-        return;
-      }
-
-      const overlay = document.createElement('div');
-      overlay.style.position = 'fixed';
-      overlay.style.inset = '0';
-      overlay.style.zIndex = '9999';
-      overlay.style.display = 'flex';
-      overlay.style.alignItems = 'center';
-      overlay.style.justifyContent = 'center';
-      overlay.style.background = 'rgba(5, 7, 17, 0.86)';
-      overlay.style.backdropFilter = 'blur(6px)';
-      overlay.style.pointerEvents = 'auto';
-
-      const card = document.createElement('div');
-      card.style.width = 'min(360px, 88vw)';
-      card.style.padding = '24px 22px';
-      card.style.borderRadius = '14px';
-      card.style.background = '#0d1326';
-      card.style.border = '2px solid #00f5d4';
-      card.style.boxShadow = '0 0 30px rgba(0, 245, 212, 0.25)';
-      card.style.textAlign = 'center';
-      card.style.color = '#f8fafc';
-
-      const badge = document.createElement('div');
-      badge.textContent = 'SIMULATED REWARDED AD';
-      badge.style.fontSize = '11px';
-      badge.style.fontWeight = '700';
-      badge.style.letterSpacing = '1.8px';
-      badge.style.color = '#ffd166';
-      badge.style.marginBottom = '10px';
-
-      const heading = document.createElement('div');
-      heading.textContent = subtitle;
-      heading.style.fontSize = '20px';
-      heading.style.fontWeight = '800';
-      heading.style.letterSpacing = '1px';
-      heading.style.marginBottom = '16px';
-
-      const track = document.createElement('div');
-      track.style.width = '100%';
-      track.style.height = '8px';
-      track.style.borderRadius = '999px';
-      track.style.background = '#1b2442';
-      track.style.overflow = 'hidden';
-
-      const fill = document.createElement('div');
-      fill.style.width = '0%';
-      fill.style.height = '100%';
-      fill.style.background = 'linear-gradient(90deg, #00f5d4, #ff006e)';
-      fill.style.transition = 'width 1.15s linear';
-      track.appendChild(fill);
-
-      const status = document.createElement('div');
-      status.textContent = 'Granting reward...';
-      status.style.fontSize = '12px';
-      status.style.color = '#94a3b8';
-      status.style.marginTop = '12px';
-
-      card.appendChild(badge);
-      card.appendChild(heading);
-      card.appendChild(track);
-      card.appendChild(status);
-      overlay.appendChild(card);
-      document.body.appendChild(overlay);
-
-      window.requestAnimationFrame(() => {
-        fill.style.width = '100%';
-      });
-
-      window.setTimeout(() => {
-        overlay.remove();
-        resolve(true);
-      }, 1200);
-    });
+  public async showRewardedAd(_reason: RewardedAdReason, _label?: string): Promise<boolean> {
+    // Ads temporarily disabled for CrazyGames basic launch flow
+    return true;
   }
 
   public getHighScore(): number {

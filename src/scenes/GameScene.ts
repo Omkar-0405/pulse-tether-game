@@ -3864,7 +3864,7 @@ export class GameScene extends Phaser.Scene {
     card.add(btnBg);
 
     const btnLabel = this.add
-      .text(0, btnY, `Watch Ad to Repair & Keep Multiplier (${keepMult}x)`, {
+      .text(0, btnY, `Repair Tether & Keep Multiplier (${keepMult}x)`, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '17px',
         fontStyle: '800',
